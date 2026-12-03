@@ -1,18 +1,17 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
-import 'package:sensors_plus/sensors_plus.dart';
 
 import '../models/car.dart';
 import '../services/car_store.dart';
 import '../services/floor_recommender.dart';
+import '../services/live_sensors.dart';
 import '../services/location_service.dart';
 import '../theme.dart';
 import '../utils/floor_utils.dart';
 import '../utils/format.dart';
+import '../widgets/current_location_card.dart';
 
 /// ④ 주차 정보 입력 화면
+/// 순서: 이전 저장 위치 → 현재 위치(실시간) → 현재 예상 층(실시간) → 층 → 구역
 class ParkingInputScreen extends StatefulWidget {
   const ParkingInputScreen({super.key, required this.store, required this.car});
   final CarStore store;
@@ -23,119 +22,38 @@ class ParkingInputScreen extends StatefulWidget {
 }
 
 class _ParkingInputScreenState extends State<ParkingInputScreen> {
-  // GPS
-  Position? _position;
-  String? _gpsMessage;
-  bool _gpsLoading = true;
+  final _sensors = LiveSensors.instance;
 
-  // 기압 (최근 20개 평균으로 흔들림 완화)
-  final List<double> _pressureBuf = [];
-  bool _baroUnavailable = false;
-  StreamSubscription<BarometerEvent>? _baroSub;
-  Timer? _baroTimer;
-
-  // 층 추천
-  FloorRecommendation? _rec;
-  bool _recComputed = false;
-
-  // 입력
   String? _selectedFloor;
   final _manualCtrl = TextEditingController();
   final _zoneCtrl = TextEditingController();
   bool _saving = false;
 
-  double? get _pressure => _pressureBuf.isEmpty
-      ? null
-      : _pressureBuf.reduce((a, b) => a + b) / _pressureBuf.length;
-
-  double? get _altitude {
-    final a = _position?.altitude;
-    return (a == null || a == 0) ? null : a; // 0 = 고도 정보 없음
-  }
-
   @override
   void initState() {
     super.initState();
-    _startBarometer();
-    _loadGps();
+    _sensors.start(); // 이미 실행 중이면 아무 일도 하지 않음
   }
 
   @override
   void dispose() {
-    _baroSub?.cancel();
-    _baroTimer?.cancel();
     _manualCtrl.dispose();
     _zoneCtrl.dispose();
     super.dispose();
   }
 
-  // ───────── 센서 ─────────
-
-  void _startBarometer() {
-    try {
-      _baroSub = barometerEventStream().listen(
-        (e) {
-          if (!mounted) return;
-          setState(() {
-            _pressureBuf.add(e.pressure);
-            if (_pressureBuf.length > 20) _pressureBuf.removeAt(0);
-          });
-          if (!_recComputed && _pressureBuf.length >= 5) _computeRecommendation();
-        },
-        onError: (Object _) {
-          if (!mounted) return;
-          setState(() => _baroUnavailable = true);
-          _computeRecommendation();
-        },
-        cancelOnError: true,
-      );
-    } catch (_) {
-      _baroUnavailable = true;
-    }
-    // 4초 동안 값이 없으면 기압계 없는 기기로 판단
-    _baroTimer = Timer(const Duration(seconds: 4), () {
-      if (!mounted) return;
-      if (_pressureBuf.isEmpty) setState(() => _baroUnavailable = true);
-      _computeRecommendation();
-    });
-  }
-
-  Future<void> _loadGps() async {
-    setState(() {
-      _gpsLoading = true;
-      _gpsMessage = null;
-      _recComputed = false;
-    });
-    final r = await LocationService.getCurrent();
-    if (!mounted) return;
-    setState(() {
-      _position = r.position ?? _position;
-      _gpsMessage = r.message;
-      _gpsLoading = false;
-    });
-    _computeRecommendation();
-  }
-
-  void _computeRecommendation() {
-    final pos = _position;
-    if (pos == null) return;
-    // 기압계가 있는데 아직 값이 충분하지 않으면 기다림
-    if (!_baroUnavailable && _pressureBuf.length < 5) return;
-    final rec = FloorRecommender.recommend(
-      latitude: pos.latitude,
-      longitude: pos.longitude,
-      altitude: _altitude,
-      pressure: _pressure,
+  /// 현재 센서 값으로 예상 층 계산 (센서 값이 바뀔 때마다 다시 계산)
+  FloorRecommendation? _recommend() {
+    final p = _sensors.position;
+    if (p == null) return null;
+    return FloorRecommender.recommend(
+      latitude: p.latitude,
+      longitude: p.longitude,
+      altitude: _sensors.altitude,
+      pressure: _sensors.pressure,
       samples: widget.store.samples,
     );
-    if (!mounted) return;
-    setState(() {
-      _rec = rec;
-      _recComputed = true;
-    });
   }
-
-  // ───────── 입력 ─────────
 
   void _selectFloor(String floor) {
     setState(() {
@@ -144,20 +62,16 @@ class _ParkingInputScreenState extends State<ParkingInputScreen> {
     });
   }
 
-  void _applyRecommendation() {
-    final f = _rec?.floor;
-    if (f == null) return;
-    if (FloorUtils.isPreset(f)) {
-      setState(() {
-        _selectedFloor = f;
+  void _applyFloor(String floor) {
+    setState(() {
+      if (FloorUtils.isPreset(floor)) {
+        _selectedFloor = floor;
         _manualCtrl.clear();
-      });
-    } else {
-      setState(() {
+      } else {
         _selectedFloor = null;
-        _manualCtrl.text = f;
-      });
-    }
+        _manualCtrl.text = floor;
+      }
+    });
   }
 
   Future<void> _save() async {
@@ -170,7 +84,7 @@ class _ParkingInputScreenState extends State<ParkingInputScreen> {
       return;
     }
     setState(() => _saving = true);
-    final pos = _position;
+    final pos = _sensors.position;
     await widget.store.saveParking(
       widget.car.id,
       ParkingInfo(
@@ -178,8 +92,8 @@ class _ParkingInputScreenState extends State<ParkingInputScreen> {
         zone: _zoneCtrl.text.trim(),
         latitude: pos?.latitude,
         longitude: pos?.longitude,
-        altitude: _altitude,
-        pressure: _pressure,
+        altitude: _sensors.altitude,
+        pressure: _sensors.pressure,
         savedAt: DateTime.now(),
       ),
     );
@@ -187,12 +101,9 @@ class _ParkingInputScreenState extends State<ParkingInputScreen> {
     Navigator.of(context).pop(true);
   }
 
-  // ───────── UI ─────────
-
   @override
   Widget build(BuildContext context) {
     final muted = AppColors.textMuted(context);
-    final prev = widget.car.parking;
 
     return GestureDetector(
       onTap: () => FocusScope.of(context).unfocus(),
@@ -209,115 +120,83 @@ class _ParkingInputScreenState extends State<ParkingInputScreen> {
             ],
           ),
         ),
-        body: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-          children: [
-            if (prev != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                    '이전 기록: ${prev.floorAndZone} (${formatShort(prev.savedAt)})',
-                    style: TextStyle(fontSize: 12.5, color: muted)),
-              ),
+        // 센서 값이 바뀔 때마다 예상 층·추천 버튼·이전 위치와의 거리를 다시 그림
+        body: ListenableBuilder(
+          listenable: _sensors,
+          builder: (context, _) {
+            final rec = _recommend();
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+              children: [
+                // 1) 이전 저장 위치
+                _PreviousCard(parking: widget.car.parking, sensors: _sensors),
+                const SizedBox(height: 12),
 
-            // 현재 위치 센서 정보
-            _SectionCard(
-              title: '현재 위치',
-              trailing: IconButton(
-                tooltip: '다시 측정',
-                onPressed: _gpsLoading ? null : _loadGps,
-                icon: _gpsLoading
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.refresh_rounded),
-              ),
-              child: Column(
-                children: [
-                  _SensorRow(
-                    icon: Icons.my_location_rounded,
-                    label: 'GPS',
-                    value: _position != null
-                        ? formatCoord(_position!.latitude, _position!.longitude)
-                        : (_gpsLoading ? '측정 중…' : (_gpsMessage ?? '-')),
-                    sub: _position != null
-                        ? '정확도 ±${_position!.accuracy.toStringAsFixed(0)}m'
-                            '${_gpsMessage != null ? ' · $_gpsMessage' : ''}'
-                        : null,
-                  ),
-                  _SensorRow(
-                    icon: Icons.terrain_outlined,
-                    label: '고도',
-                    value: _altitude != null
-                        ? '${_altitude!.toStringAsFixed(1)} m'
-                        : (_gpsLoading ? '측정 중…' : '정보 없음'),
-                  ),
-                  _SensorRow(
-                    icon: Icons.speed_rounded,
-                    label: '기압',
-                    value: _pressure != null
-                        ? '${_pressure!.toStringAsFixed(2)} hPa'
-                        : (_baroUnavailable ? '기압 센서 없음' : '측정 중…'),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
+                // 2) 현재 위치 (실시간)
+                const CurrentLocationCard(),
+                const SizedBox(height: 12),
 
-            // 추천 층
-            if (_rec != null) ...[
-              _RecommendBanner(rec: _rec!, onApply: _applyRecommendation),
-              const SizedBox(height: 12),
-            ],
+                // 3) 현재 예상 층 (실시간)
+                _EstimateCard(
+                  rec: rec,
+                  hasPosition: _sensors.position != null,
+                  isApplied: rec != null &&
+                      (rec.floor == _selectedFloor ||
+                          rec.floor == _manualCtrl.text.trim()),
+                  onApply: rec == null ? null : () => _applyFloor(rec.floor),
+                ),
+                const SizedBox(height: 12),
 
-            // 층 선택
-            _SectionCard(
-              title: '층',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _FloorRow(
-                    floors: FloorUtils.aboveGround,
-                    selected: _selectedFloor,
-                    recommended: _rec?.floor,
-                    onTap: _selectFloor,
+                // 4) 층
+                _SectionCard(
+                  title: '층',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _FloorRow(
+                        floors: FloorUtils.aboveGround,
+                        selected: _selectedFloor,
+                        recommended: rec?.floor,
+                        onTap: _selectFloor,
+                      ),
+                      const SizedBox(height: 8),
+                      _FloorRow(
+                        floors: FloorUtils.underground,
+                        selected: _selectedFloor,
+                        recommended: rec?.floor,
+                        onTap: _selectFloor,
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _manualCtrl,
+                        onChanged: (v) {
+                          if (v.trim().isNotEmpty && _selectedFloor != null) {
+                            setState(() => _selectedFloor = null);
+                          }
+                        },
+                        decoration: fieldDecoration(context,
+                            hint: '그 외의 층 직접 입력 (예: 7층, B6, M층)',
+                            icon: Icons.edit_outlined),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 8),
-                  _FloorRow(
-                    floors: FloorUtils.underground,
-                    selected: _selectedFloor,
-                    recommended: _rec?.floor,
-                    onTap: _selectFloor,
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _manualCtrl,
-                    onChanged: (v) {
-                      if (v.trim().isNotEmpty && _selectedFloor != null) {
-                        setState(() => _selectedFloor = null);
-                      }
-                    },
+                ),
+                const SizedBox(height: 12),
+
+                // 5) 구역
+                _SectionCard(
+                  title: '구역',
+                  child: TextField(
+                    controller: _zoneCtrl,
+                    textInputAction: TextInputAction.done,
                     decoration: fieldDecoration(context,
-                        hint: '그 외의 층 직접 입력 (예: 7층, B6, M층)',
-                        icon: Icons.edit_outlined),
+                        hint: '예: A-15, 기둥 C3',
+                        icon: Icons.grid_view_rounded),
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            // 구역
-            _SectionCard(
-              title: '구역',
-              child: TextField(
-                controller: _zoneCtrl,
-                textInputAction: TextInputAction.done,
-                decoration: fieldDecoration(context,
-                    hint: '예: A-15, 기둥 C3', icon: Icons.grid_view_rounded),
-              ),
-            ),
-          ],
+                ),
+              ],
+            );
+          },
         ),
         bottomNavigationBar: SafeArea(
           minimum: const EdgeInsets.fromLTRB(20, 8, 20, 16),
@@ -341,7 +220,170 @@ class _ParkingInputScreenState extends State<ParkingInputScreen> {
   }
 }
 
-// ───────── 하위 위젯 ─────────
+// ───────── 1) 이전 저장 위치 ─────────
+
+class _PreviousCard extends StatelessWidget {
+  const _PreviousCard({required this.parking, required this.sensors});
+  final ParkingInfo? parking;
+  final LiveSensors sensors;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = AppColors.textMuted(context);
+    final p = parking;
+
+    if (p == null) {
+      return _SectionCard(
+        title: '이전 저장 위치',
+        child: Text('저장된 주차 위치가 없어요',
+            style: TextStyle(fontSize: 13, color: muted)),
+      );
+    }
+
+    // 현재 위치와의 거리 (실시간)
+    String? distance;
+    final cur = sensors.position;
+    if (cur != null && p.hasGps) {
+      final d = LocationService.distance(
+          cur.latitude, cur.longitude, p.latitude!, p.longitude!);
+      distance = d < 1000
+          ? '현재 위치에서 ${d.toStringAsFixed(0)}m'
+          : '현재 위치에서 ${(d / 1000).toStringAsFixed(1)}km';
+    }
+
+    return _SectionCard(
+      title: '이전 저장 위치',
+      trailing: Text(formatFull(p.savedAt),
+          style: TextStyle(fontSize: 12, color: muted)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(p.floor,
+                  style: const TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.selected,
+                      height: 1)),
+              if (p.zone.isNotEmpty) ...[
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(p.zone,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 19, fontWeight: FontWeight.w700, height: 1)),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (p.hasGps)
+            _info(context, Icons.my_location_rounded,
+                formatCoord(p.latitude!, p.longitude!)),
+          Wrap(
+            spacing: 16,
+            children: [
+              if (p.altitude != null)
+                _info(context, Icons.terrain_outlined,
+                    '고도 ${p.altitude!.toStringAsFixed(1)} m'),
+              if (p.pressure != null)
+                _info(context, Icons.speed_rounded,
+                    '기압 ${p.pressure!.toStringAsFixed(1)} hPa'),
+            ],
+          ),
+          if (distance != null)
+            _info(context, Icons.near_me_outlined, distance),
+        ],
+      ),
+    );
+  }
+
+  Widget _info(BuildContext context, IconData icon, String text) {
+    final muted = AppColors.textMuted(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: muted),
+          const SizedBox(width: 6),
+          Text(text, style: TextStyle(fontSize: 12.5, color: muted)),
+        ],
+      ),
+    );
+  }
+}
+
+// ───────── 3) 현재 예상 층 ─────────
+
+class _EstimateCard extends StatelessWidget {
+  const _EstimateCard({
+    required this.rec,
+    required this.hasPosition,
+    required this.isApplied,
+    required this.onApply,
+  });
+  final FloorRecommendation? rec;
+  final bool hasPosition;
+  final bool isApplied;
+  final VoidCallback? onApply;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = AppColors.textMuted(context);
+    final r = rec;
+
+    if (r == null) {
+      return _SectionCard(
+        title: '현재 예상 층',
+        child: Text(
+          hasPosition
+              ? '이 근처(80m)에 저장한 기록이 없어 아직 예측할 수 없어요.\n'
+                  '이곳에 저장하면 다음부터 예상 층이 표시돼요.'
+              : '현재 위치를 측정하는 중이에요…',
+          style: TextStyle(fontSize: 13, color: muted, height: 1.4),
+        ),
+      );
+    }
+
+    final fg = AppColors.recommendFg(context);
+    return _SectionCard(
+      title: '현재 예상 층',
+      trailing: Text('실시간', style: TextStyle(fontSize: 11.5, color: muted)),
+      child: Row(
+        children: [
+          Container(
+            constraints: const BoxConstraints(minWidth: 72),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.recommendBg(context),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: fg, width: 1.5),
+            ),
+            alignment: Alignment.center,
+            child: Text(r.floor,
+                style: TextStyle(
+                    fontSize: 24, fontWeight: FontWeight.w800, color: fg)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(r.basis,
+                style: TextStyle(fontSize: 12.5, color: muted, height: 1.35)),
+          ),
+          const SizedBox(width: 8),
+          FilledButton.tonal(
+            onPressed: isApplied ? null : onApply,
+            child: Text(isApplied ? '적용됨' : '적용'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ───────── 공통 ─────────
 
 class _SectionCard extends StatelessWidget {
   const _SectionCard({required this.title, required this.child, this.trailing});
@@ -355,18 +397,18 @@ class _SectionCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       decoration: BoxDecoration(
         color: AppColors.card(context),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SizedBox(
-            height: 36,
+            height: 28,
             child: Row(
               children: [
                 Text(title,
                     style: const TextStyle(
-                        fontSize: 15, fontWeight: FontWeight.w700)),
+                        fontSize: 14, fontWeight: FontWeight.w700)),
                 const Spacer(),
                 if (trailing != null) trailing!,
               ],
@@ -375,93 +417,6 @@ class _SectionCard extends StatelessWidget {
           const SizedBox(height: 8),
           child,
         ],
-      ),
-    );
-  }
-}
-
-class _SensorRow extends StatelessWidget {
-  const _SensorRow(
-      {required this.icon, required this.label, required this.value, this.sub});
-  final IconData icon;
-  final String label;
-  final String value;
-  final String? sub;
-
-  @override
-  Widget build(BuildContext context) {
-    final muted = AppColors.textMuted(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 18, color: AppColors.selected),
-          const SizedBox(width: 10),
-          SizedBox(
-              width: 36,
-              child: Text(label, style: TextStyle(fontSize: 13, color: muted))),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(value,
-                    style: const TextStyle(
-                        fontSize: 14, fontWeight: FontWeight.w600)),
-                if (sub != null)
-                  Text(sub!, style: TextStyle(fontSize: 11.5, color: muted)),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _RecommendBanner extends StatelessWidget {
-  const _RecommendBanner({required this.rec, required this.onApply});
-  final FloorRecommendation rec;
-  final VoidCallback onApply;
-
-  @override
-  Widget build(BuildContext context) {
-    final fg = AppColors.recommendFg(context);
-    return Material(
-      color: AppColors.recommendBg(context),
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onApply,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-          child: Row(
-            children: [
-              Icon(Icons.auto_awesome_rounded, color: fg, size: 20),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('예상 층 ${rec.floor}',
-                        style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: fg)),
-                    const SizedBox(height: 2),
-                    Text(rec.basis,
-                        style: TextStyle(fontSize: 12, color: fg)),
-                  ],
-                ),
-              ),
-              TextButton(
-                onPressed: onApply,
-                style: TextButton.styleFrom(foregroundColor: fg),
-                child: const Text('적용'),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -499,7 +454,7 @@ class _FloorRow extends StatelessWidget {
   }
 }
 
-/// 층 버튼: 선택 = 블루 / 추천 = 회색 / 기본 = 테두리만
+/// 층 버튼: 선택 = 블루 / 추천(예상 층) = 회색 / 기본 = 테두리만
 class _FloorButton extends StatelessWidget {
   const _FloorButton({
     required this.label,
