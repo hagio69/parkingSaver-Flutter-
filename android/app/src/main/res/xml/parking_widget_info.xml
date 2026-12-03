@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2 x 1 셀 위젯 (추가할 때 차량 선택, Android 12+는 길게 눌러 차량 변경 가능) (Android 12+ targetCell, 이전 버전은 minWidth/minHeight 공식: 70n-30dp) -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:configure="com.hagio.parking_saver.ParkingWidgetConfigActivity"
+    android:widgetFeatures="reconfigurable"
+    android:initialLayout="@layout/parking_widget"
+    android:previewLayout="@layout/parking_widget"
+    android:minWidth="110dp"
+    android:minHeight="40dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="1"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="40dp"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="parking_widget_bg">#FF1F2329</color>
+    <color name="parking_widget_meta">#FF9CA3AF</color>
+    <color name="parking_widget_location">#FFF3F4F6</color>
+</resources>

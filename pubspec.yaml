@@ -1,0 +1,33 @@
+name: parking_saver
+description: "parkingSaver - 주차 위치(층/구역/GPS/고도/기압) 저장 앱"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  geolocator: ^13.0.0          # GPS 좌표, 고도
+  sensors_plus: ^6.1.0         # 기압계 (barometerEventStream)
+  shared_preferences: ^2.3.0   # 로컬 저장
+  home_widget: ^0.7.0          # 홈 화면 위젯 연동
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.0  # 앱 아이콘 생성
+
+# 앱 아이콘 (dart run flutter_launcher_icons 로 생성, GitHub 빌드에서 자동 실행)
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon/app_icon.png"
+  remove_alpha_ios: true
+  adaptive_icon_background: "#2F6BFF"
+  adaptive_icon_foreground: "assets/icon/app_icon_foreground.png"
+
+flutter:
+  uses-material-design: true
