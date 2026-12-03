@@ -2,6 +2,7 @@ import 'dart:math';
 
 import '../models/car.dart';
 import '../utils/floor_utils.dart';
+import 'live_sensors.dart';
 import 'location_service.dart';
 
 class FloorRecommendation {
@@ -25,6 +26,7 @@ class FloorRecommender {
     required double longitude,
     double? altitude,
     double? pressure,
+    GroundReference? ground,
     required List<FloorSample> samples,
     DateTime? now,
   }) {
@@ -37,9 +39,7 @@ class FloorRecommender {
         .toList()
       ..sort((a, b) => b.savedAt.compareTo(a.savedAt)); // 최신 순
 
-    if (nearby.isEmpty) return null;
-
-    // 1) 최근(3시간 이내) 기록과 기압 비교 — 가장 정확
+    // 1) 이 주차장의 최근(3시간 이내) 기록과 기압 비교 — 가장 정확
     if (pressure != null) {
       for (final s in nearby) {
         if (s.pressure == null) continue;
@@ -49,7 +49,22 @@ class FloorRecommender {
       }
     }
 
-    // 2) GPS 고도 비교 — 오차가 크지만 날씨 영향이 없음
+    // 2) 진입 기준: 주차장에 들어오기 전 지상(1층)의 기압과 비교
+    //    처음 가는 곳에서도 동작 (앱이 켜져 있는 상태로 진입했을 때)
+    if (pressure != null && ground != null) {
+      final dh = baroAltitude(pressure) - baroAltitude(ground.pressure);
+      final steps = (dh / floorHeight).round();
+      final level = FloorUtils.shift(1, steps);
+      final diff = dh.abs() < 0.5
+          ? '지상과 같은 높이'
+          : '지상보다 ${dh > 0 ? '+' : '−'}${dh.abs().toStringAsFixed(1)}m';
+      return FloorRecommendation(
+          floor: FloorUtils.fromLevel(level), basis: '진입 기준 · $diff');
+    }
+
+    if (nearby.isEmpty) return null;
+
+    // 3) GPS 고도 비교 — 오차가 크지만 날씨 영향이 없음
     if (altitude != null) {
       for (final s in nearby) {
         if (s.altitude == null) continue;
@@ -58,7 +73,7 @@ class FloorRecommender {
       }
     }
 
-    // 3) 이 주차장에서 가장 자주 세운 층
+    // 4) 이 주차장에서 가장 자주 세운 층
     final counts = <int, int>{};
     for (final s in nearby) {
       counts[s.level] = (counts[s.level] ?? 0) + 1;

@@ -13,6 +13,8 @@ class CarCard extends StatelessWidget {
     required this.onEdit,
     required this.onDelete,
     required this.onClearParking,
+    required this.onHistory,
+    required this.historyCount,
   });
 
   final Car car;
@@ -20,6 +22,8 @@ class CarCard extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final VoidCallback onClearParking;
+  final VoidCallback onHistory;
+  final int historyCount;
 
   @override
   Widget build(BuildContext context) {
@@ -64,7 +68,20 @@ class CarCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                  Icon(Icons.chevron_right_rounded, color: muted),
+                  // 주차 기록 보기
+                  TextButton.icon(
+                    onPressed: onHistory,
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.selected,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: const Size(0, 36),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: const Icon(Icons.history_rounded, size: 18),
+                    label: Text('기록 $historyCount',
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w600)),
+                  ),
                 ],
               ),
               const SizedBox(height: 14),

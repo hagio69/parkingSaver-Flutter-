@@ -6,6 +6,7 @@ import '../theme.dart';
 import '../widgets/car_card.dart';
 import '../widgets/car_dialog.dart';
 import '../widgets/current_location_card.dart';
+import 'history_screen.dart';
 import 'parking_input_screen.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -26,8 +27,13 @@ class HomeScreen extends StatelessWidget {
   }
 
   Future<void> _deleteCar(BuildContext context, Car car) async {
+    final count = store.historyCount(car.id);
     final ok = await _confirm(context,
-        title: '차량 삭제', message: '${car.number} 차량을 삭제할까요?', action: '삭제');
+        title: '차량 삭제',
+        message: count == 0
+            ? '${car.number} 차량을 삭제할까요?'
+            : '${car.number} 차량을 삭제할까요?\n주차 기록 $count건도 함께 삭제돼요.',
+        action: '삭제');
     if (ok) await store.deleteCar(car.id);
   }
 
@@ -49,6 +55,12 @@ class HomeScreen extends StatelessWidget {
         behavior: SnackBarBehavior.floating,
       ));
     }
+  }
+
+  void _openHistory(BuildContext context, Car car) {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => HistoryScreen(store: store, carId: car.id),
+    ));
   }
 
   Future<bool> _confirm(BuildContext context,
@@ -194,6 +206,8 @@ class HomeScreen extends StatelessWidget {
                           onEdit: () => _editCar(context, car),
                           onDelete: () => _deleteCar(context, car),
                           onClearParking: () => _clearParking(context, car),
+                          onHistory: () => _openHistory(context, car),
+                          historyCount: store.historyCount(car.id),
                         );
                       },
                     ),

@@ -88,6 +88,32 @@ class Car {
       );
 }
 
+/// 차량별 주차 기록 (저장할 때마다 1건씩 누적)
+class HistoryEntry {
+  final String id;
+  final String carId;
+  final ParkingInfo parking;
+
+  const HistoryEntry({
+    required this.id,
+    required this.carId,
+    required this.parking,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'carId': carId,
+        'parking': parking.toJson(),
+      };
+
+  factory HistoryEntry.fromJson(Map<String, dynamic> j) => HistoryEntry(
+        id: j['id'] as String,
+        carId: j['carId'] as String,
+        parking:
+            ParkingInfo.fromJson(Map<String, dynamic>.from(j['parking'] as Map)),
+      );
+}
+
 /// 층 추천용 기록 (위치 + 고도/기압 + 실제 층)
 /// 차량 정보를 지워도 남아 있어서 같은 주차장에 다시 왔을 때 추천에 쓰인다.
 class FloorSample {

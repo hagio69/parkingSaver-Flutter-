@@ -51,6 +51,7 @@ class _ParkingInputScreenState extends State<ParkingInputScreen> {
       longitude: p.longitude,
       altitude: _sensors.altitude,
       pressure: _sensors.pressure,
+      ground: _sensors.ground,
       samples: widget.store.samples,
     );
   }
@@ -340,8 +341,8 @@ class _EstimateCard extends StatelessWidget {
         title: '현재 예상 층',
         child: Text(
           hasPosition
-              ? '이 근처(80m)에 저장한 기록이 없어 아직 예측할 수 없어요.\n'
-                  '이곳에 저장하면 다음부터 예상 층이 표시돼요.'
+              ? '이 근처(80m)에 저장한 기록과 진입 기준이 없어 예측할 수 없어요.\n'
+                  '주차장에 들어가기 전에 앱을 열어 두면 진입 기준으로 층을 계산해요.'
               : '현재 위치를 측정하는 중이에요…',
           style: TextStyle(fontSize: 13, color: muted, height: 1.4),
         ),
