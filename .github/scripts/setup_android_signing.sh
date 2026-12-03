@@ -9,13 +9,13 @@ set -euo pipefail
 GRADLE="android/app/build.gradle.kts"
 
 if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-  echo "::warning::서명 Secret(ANDROID_KEYSTORE_BASE64)이 없어 디버그 키로 서명합니다. README의 '3. Android 서명 설정'을 확인하세요."
+  echo "::warning::서명 Secret(KEYSTORE_BASE64)이 없어 디버그 키로 서명합니다. README의 '3. Android 서명 설정'을 확인하세요."
   exit 0
 fi
 
 for v in ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
   if [ -z "${!v:-}" ]; then
-    echo "::error::GitHub Secret '$v' 가 비어 있습니다."
+    echo "::error::GitHub Secret '${v#ANDROID_}' 가 비어 있습니다."
     exit 1
   fi
 done
@@ -37,11 +37,18 @@ storeFile=upload-keystore.jks
 EOF
 
 # 3) build.gradle.kts 에 release 서명 추가 (한 번만)
+#    .kts 안에서 'java.util...'로 쓰면 'java'가 Gradle 설정으로 해석되므로
+#    파일 맨 위에 import 를 넣고 Properties() 로 사용
+if ! grep -q "^import java.util.Properties" "$GRADLE"; then
+  { echo "import java.util.Properties"; cat "$GRADLE"; } > "$GRADLE.tmp"
+  mv "$GRADLE.tmp" "$GRADLE"
+fi
+
 if ! grep -q "parkingSaver release signing" "$GRADLE"; then
   cat >> "$GRADLE" <<'EOF'
 
 // ===== parkingSaver release signing (GitHub Actions에서 자동 추가) =====
-val parkingKeyProps = java.util.Properties().apply {
+val parkingKeyProps = Properties().apply {
     val f = rootProject.file("key.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
